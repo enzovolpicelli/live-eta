@@ -1,4 +1,4 @@
-const DB_URL = "https://live-eta-test-default-rtdb.europe-west1.firebasedatabase.app";
+const DB_URL = "https://TUO-PROGETTO-default-rtdb.europe-west1.firebasedatabase.app";
 const myId = (crypto.randomUUID?.() || Math.random().toString(36).slice(2, 8)).slice(0, 6);
 
 const params = new URLSearchParams(location.search);
@@ -10,6 +10,7 @@ if (!params.get("room")) {
 const etaEl = document.getElementById("eta");
 const metaEl = document.getElementById("meta");
 const shareBtn = document.getElementById("shareBtn");
+const mapsBtn = document.getElementById("mapsBtn");
 const stopBtn = document.getElementById("stopBtn");
 
 shareBtn.textContent = "Invia stanza su WhatsApp";
@@ -39,6 +40,19 @@ let lastDbPush = 0;
 
 let watchId = null;
 let isSharing = true;
+
+function syncMapsButton() {
+  const hasTarget = Boolean(peerPos && typeof peerPos.lat === "number" && typeof peerPos.lng === "number");
+  mapsBtn.disabled = !hasTarget;
+}
+
+mapsBtn.onclick = () => {
+  if (!peerPos) return;
+  const dest = `${peerPos.lat},${peerPos.lng}`;
+  const originParam = myPos ? `&origin=${encodeURIComponent(`${myPos.lat},${myPos.lng}`)}` : "";
+  const url = `https://www.google.com/maps/dir/?api=1${originParam}&destination=${encodeURIComponent(dest)}&travelmode=driving`;
+  window.open(url, "_blank", "noopener,noreferrer");
+};
 
 // 1. Countdown locale al secondo
 const countdownTimer = setInterval(() => {
@@ -122,6 +136,8 @@ async function pullPeerPos() {
     const otherKey = keys.find((k) => k !== myId);
 
     if (!otherKey) {
+      peerPos = null;
+      syncMapsButton();
       metaEl.textContent = `In attesa dell'amico (${keys.length}/2) · Stanza ${room}`;
       return;
     }
@@ -131,6 +147,7 @@ async function pullPeerPos() {
       const ageSec = Math.round((now - (u.ts || now)) / 1000);
       peerPos = { lat: u.lat, lng: u.lng };
       peerMarker.setLatLng([peerPos.lat, peerPos.lng]);
+      syncMapsButton();
       metaEl.textContent = `Amico visto ${ageSec}s fa · Stanza ${room}`;
       updateRouteIfNeeded();
     }
@@ -153,6 +170,7 @@ async function stopSharing() {
   isSharing = false;
   stopBtn.disabled = true;
   stopBtn.textContent = "Condivisione fermata";
+  mapsBtn.disabled = true;
 
   if (watchId !== null && "geolocation" in navigator) {
     navigator.geolocation.clearWatch(watchId);
