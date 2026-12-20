@@ -12,31 +12,49 @@ const metaEl = document.getElementById("meta");
 const shareBtn = document.getElementById("shareBtn");
 
 shareBtn.onclick = async () => {
+  const url = location.href;
+
+  // 1. Prova API moderna
   try {
-    await navigator.clipboard?.writeText(location.href);
-    shareBtn.textContent = "Link copiato!";
-    setTimeout(() => (shareBtn.textContent = "Copia link stanza"), 2000);
-  } catch {
-    metaEl.textContent = `Copia questo link: ${location.href}`;
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(url);
+      shareBtn.textContent = "Link copiato!";
+      setTimeout(() => (shareBtn.textContent = "Copia link stanza"), 2000);
+      return;
+    }
+  } catch {}
+
+  // 2. Fallback classico (funziona su molti browser Android)
+  try {
+    const input = document.createElement("input");
+    input.value = url;
+    input.setAttribute("readonly", "");
+    input.style.position = "fixed";
+    input.style.opacity = "0";
+    document.body.appendChild(input);
+    input.focus();
+    input.select();
+    input.setSelectionRange(0, url.length);
+    const ok = document.execCommand("copy");
+    document.body.removeChild(input);
+
+    if (ok) {
+      shareBtn.textContent = "Link copiato!";
+      setTimeout(() => (shareBtn.textContent = "Copia link stanza"), 2000);
+      return;
+    }
+  } catch {}
+
+  // 3. Ultimo salvagente: menu Condividi del telefono o prompt manuale
+  if (navigator.share) {
+    try {
+      await navigator.share({ title: "Live ETA", url });
+      return;
+    } catch {}
   }
+
+  window.prompt("Copia questo link:", url);
 };
-
-const map = L.map("map").setView([41.117, 16.871], 13);
-L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-  maxZoom: 19,
-  attribution: "© OpenStreetMap"
-}).addTo(map);
-
-const myMarker = L.circleMarker([0, 0], { radius: 8 }).addTo(map);
-const peerMarker = L.circleMarker([0, 0], { radius: 8, color: "#e11d48" }).addTo(map);
-let routeLine = null;
-let fittedOnce = false;
-
-let myPos = null;
-let peerPos = null;
-let remainingSec = null;
-let lastOsrmCall = 0;
-let lastDbPush = 0;
 
 // 1. Countdown locale al secondo
 setInterval(() => {
