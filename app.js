@@ -1,11 +1,24 @@
+const DB_URL = "https://live-eta-test-default-rtdb.europe-west1.firebasedatabase.app"; // <-- metti il tuo URL senza / finale
+const myId = crypto.randomUUID().slice(0, 6);
+
 const params = new URLSearchParams(location.search);
 const room = params.get("room") || crypto.randomUUID().slice(0, 8);
 if (!params.get("room")) {
   history.replaceState(null, "", `?room=${room}`);
 }
 
-document.getElementById("shareBtn").onclick = () => {
-  navigator.clipboard?.writeText(location.href);
+const etaEl = document.getElementById("eta");
+const metaEl = document.getElementById("meta");
+const shareBtn = document.getElementById("shareBtn");
+
+shareBtn.onclick = async () => {
+  try {
+    await navigator.clipboard?.writeText(location.href);
+    shareBtn.textContent = "Link copiato!";
+    setTimeout(() => (shareBtn.textContent = "Copia link stanza"), 2000);
+  } catch {
+    metaEl.textContent = `Copia questo link: ${location.href}`;
+  }
 };
 
 const map = L.map("map").setView([41.117, 16.871], 13);
@@ -17,31 +30,31 @@ L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
 const myMarker = L.circleMarker([0, 0], { radius: 8 }).addTo(map);
 const peerMarker = L.circleMarker([0, 0], { radius: 8, color: "#e11d48" }).addTo(map);
 let routeLine = null;
+let fittedOnce = false;
 
 let myPos = null;
 let peerPos = null;
 let remainingSec = null;
 let lastOsrmCall = 0;
+let lastDbPush = 0;
 
-// 1. Countdown locale ogni secondo (zero chiamate di rete)
+// 1. Countdown locale al secondo
 setInterval(() => {
   if (typeof remainingSec === "number" && remainingSec > 0) {
     remainingSec -= 1;
     const min = Math.floor(remainingSec / 60);
     const sec = remainingSec % 60;
-    document.getElementById("eta").textContent =
-      `ETA: ${String(min).padStart(2, "0")}:${String(sec).padStart(2, "0")}`;
+    etaEl.textContent = `ETA: ${String(min).padStart(2, "0")}:${String(sec).padStart(2, "0")}`;
   }
 }, 1000);
 
-// 2. Calcolo percorso OSRM throttled (almeno ogni 25s)
+// 2. Calcolo percorso OSRM (massimo 1 volta ogni 25 secondi)
 async function updateRouteIfNeeded() {
   if (!myPos || !peerPos) return;
   const now = Date.now();
   if (now - lastOsrmCall < 25000) return;
   lastOsrmCall = now;
 
-  // OSRM richiede lon,lat (non lat,lon)
   const url =
     `https://router.project-osrm.org/route/v1/driving/` +
     `${myPos.lng},${myPos.lat};${peerPos.lng},${peerPos.lat}` +
@@ -56,31 +69,85 @@ async function updateRouteIfNeeded() {
 
     remainingSec = Math.round(route.duration);
     const km = (route.distance / 1000).toFixed(1);
-    document.getElementById("meta").textContent = `Distanza: ${km} km · Stanza ${room}`;
+    metaEl.textContent = `Distanza: ${km} km · Stanza ${room}`;
 
     const coords = route.geometry.coordinates.map(([lng, lat]) => [lat, lng]);
     if (routeLine) map.removeLayer(routeLine);
     routeLine = L.polyline(coords, { weight: 5 }).addTo(map);
+
+    if (!fittedOnce) {
+      map.fitBounds(routeLine.getBounds(), { padding: [40, 40] });
+      fittedOnce = true;
+    }
   } catch {
-    // In caso di timeout, il countdown locale continua a scendere
+    // Se OSRM non risponde, il countdown locale continua a scendere
   }
 }
 
-// 3. GPS del telefono
+// 3. Invio della mia posizione (massimo 1 volta ogni 5 secondi)
+async function pushMyPos() {
+  if (!myPos || DB_URL.includes("TUO-PROGETTO")) return;
+  const now = Date.now();
+  if (now - lastDbPush < 5000) return;
+  lastDbPush = now;
+
+  try {
+    await fetch(`${DB_URL}/rooms/${room}/users/${myId}.json`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ lat: myPos.lat, lng: myPos.lng, ts: now })
+    });
+  } catch {}
+}
+
+// 4. Lettura posizione dell'altro telefono (ogni 5 secondi)
+async function pullPeerPos() {
+  if (DB_URL.includes("TUO-PROGETTO")) {
+    metaEl.textContent = "Incolla il tuo URL Firebase in app.js";
+    return;
+  }
+
+  try {
+    const res = await fetch(`${DB_URL}/rooms/${room}/users.json`);
+    if (!res.ok) return;
+    const users = await res.json();
+    if (!users) return;
+
+    const now = Date.now();
+    const otherKey = Object.keys(users).find((k) => k !== myId);
+    if (!otherKey) {
+      metaEl.textContent = `In attesa dell'amico · Stanza ${room}`;
+      return;
+    }
+
+    const u = users[otherKey];
+    if (typeof u?.lat === "number" && typeof u?.lng === "number") {
+      const ageSec = Math.round((now - (u.ts || now)) / 1000);
+      peerPos = { lat: u.lat, lng: u.lng };
+      peerMarker.setLatLng([peerPos.lat, peerPos.lng]);
+      metaEl.textContent = `Amico visto ${ageSec}s fa · Stanza ${room}`;
+      updateRouteIfNeeded();
+    }
+  } catch {}
+}
+
+setInterval(pullPeerPos, 5000);
+
+// 5. GPS del telefono
 if ("geolocation" in navigator) {
   navigator.geolocation.watchPosition(
     (pos) => {
       myPos = { lat: pos.coords.latitude, lng: pos.coords.longitude };
       myMarker.setLatLng([myPos.lat, myPos.lng]);
-      map.panTo([myPos.lat, myPos.lng], { animate: false });
-
-      // TODO: qui invia myPos al canale realtime della stanza (es. Supabase / Firebase)
-      // e quando arriva peerPos aggiorna peerMarker + chiama updateRouteIfNeeded()
-      updateRouteIfNeeded();
+      if (!peerPos) map.setView([myPos.lat, myPos.lng], 15);
+      pushMyPos();
     },
     (err) => {
-      document.getElementById("meta").textContent = `Errore GPS: ${err.message}`;
+      metaEl.textContent = `Errore GPS: ${err.message}`;
     },
     { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 }
   );
+} else {
+  metaEl.textContent = "GPS non supportato su questo browser";
+}
 }
