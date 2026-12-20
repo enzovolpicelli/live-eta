@@ -1,4 +1,4 @@
-const DB_URL = "https://TUO-PROGETTO-default-rtdb.europe-west1.firebasedatabase.app";
+const DB_URL = "https://live-eta-test-default-rtdb.europe-west1.firebasedatabase.app";
 const myId = crypto.randomUUID().slice(0, 6);
 
 const params = new URLSearchParams(location.search);
