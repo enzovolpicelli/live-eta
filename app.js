@@ -1,4 +1,4 @@
-const DB_URL = "https://live-eta-test-default-rtdb.europe-west1.firebasedatabase.app"; // <-- metti il tuo URL senza / finale
+const DB_URL = "https://TUO-PROGETTO-default-rtdb.europe-west1.firebasedatabase.app";
 const myId = crypto.randomUUID().slice(0, 6);
 
 const params = new URLSearchParams(location.search);
@@ -11,50 +11,30 @@ const etaEl = document.getElementById("eta");
 const metaEl = document.getElementById("meta");
 const shareBtn = document.getElementById("shareBtn");
 
-shareBtn.onclick = async () => {
+shareBtn.textContent = "Invia stanza su WhatsApp";
+shareBtn.onclick = () => {
   const url = location.href;
-
-  // 1. Prova API moderna
-  try {
-    if (navigator.clipboard && window.isSecureContext) {
-      await navigator.clipboard.writeText(url);
-      shareBtn.textContent = "Link copiato!";
-      setTimeout(() => (shareBtn.textContent = "Copia link stanza"), 2000);
-      return;
-    }
-  } catch {}
-
-  // 2. Fallback classico (funziona su molti browser Android)
-  try {
-    const input = document.createElement("input");
-    input.value = url;
-    input.setAttribute("readonly", "");
-    input.style.position = "fixed";
-    input.style.opacity = "0";
-    document.body.appendChild(input);
-    input.focus();
-    input.select();
-    input.setSelectionRange(0, url.length);
-    const ok = document.execCommand("copy");
-    document.body.removeChild(input);
-
-    if (ok) {
-      shareBtn.textContent = "Link copiato!";
-      setTimeout(() => (shareBtn.textContent = "Copia link stanza"), 2000);
-      return;
-    }
-  } catch {}
-
-  // 3. Ultimo salvagente: menu Condividi del telefono o prompt manuale
-  if (navigator.share) {
-    try {
-      await navigator.share({ title: "Live ETA", url });
-      return;
-    } catch {}
-  }
-
-  window.prompt("Copia questo link:", url);
+  const msg = encodeURIComponent(`Entra nella mia stanza posizione live: ${url}`);
+  metaEl.textContent = `Link: ${url}`;
+  window.location.href = `https://wa.me/?text=${msg}`;
 };
+
+const map = L.map("map").setView([41.117, 16.871], 13);
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  maxZoom: 19,
+  attribution: "© OpenStreetMap"
+}).addTo(map);
+
+const myMarker = L.circleMarker([0, 0], { radius: 8 }).addTo(map);
+const peerMarker = L.circleMarker([0, 0], { radius: 8, color: "#e11d48" }).addTo(map);
+let routeLine = null;
+let fittedOnce = false;
+
+let myPos = null;
+let peerPos = null;
+let remainingSec = null;
+let lastOsrmCall = 0;
+let lastDbPush = 0;
 
 // 1. Countdown locale al secondo
 setInterval(() => {
@@ -102,7 +82,7 @@ async function updateRouteIfNeeded() {
   }
 }
 
-// 3. Invio della mia posizione (massimo 1 volta ogni 5 secondi)
+// 3. Invio della mia posizione su Firebase (massimo 1 volta ogni 5 secondi)
 async function pushMyPos() {
   if (!myPos || DB_URL.includes("TUO-PROGETTO")) return;
   const now = Date.now();
@@ -131,10 +111,12 @@ async function pullPeerPos() {
     const users = await res.json();
     if (!users) return;
 
+    const keys = Object.keys(users);
     const now = Date.now();
-    const otherKey = Object.keys(users).find((k) => k !== myId);
+    const otherKey = keys.find((k) => k !== myId);
+
     if (!otherKey) {
-      metaEl.textContent = `In attesa dell'amico · Stanza ${room}`;
+      metaEl.textContent = `In attesa dell'amico (${keys.length}/2) · Stanza ${room}`;
       return;
     }
 
@@ -167,5 +149,4 @@ if ("geolocation" in navigator) {
   );
 } else {
   metaEl.textContent = "GPS non supportato su questo browser";
-}
 }
