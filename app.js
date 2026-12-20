@@ -1,5 +1,5 @@
 const DB_URL = "https://live-eta-test-default-rtdb.europe-west1.firebasedatabase.app";
-const myId = crypto.randomUUID().slice(0, 6);
+const myId = (crypto.randomUUID?.() || Math.random().toString(36).slice(2, 8)).slice(0, 6);
 
 const params = new URLSearchParams(location.search);
 const room = params.get("room") || crypto.randomUUID().slice(0, 8);
@@ -10,6 +10,7 @@ if (!params.get("room")) {
 const etaEl = document.getElementById("eta");
 const metaEl = document.getElementById("meta");
 const shareBtn = document.getElementById("shareBtn");
+const stopBtn = document.getElementById("stopBtn");
 
 shareBtn.textContent = "Invia stanza su WhatsApp";
 shareBtn.onclick = () => {
@@ -36,8 +37,12 @@ let remainingSec = null;
 let lastOsrmCall = 0;
 let lastDbPush = 0;
 
+let watchId = null;
+let isSharing = true;
+
 // 1. Countdown locale al secondo
-setInterval(() => {
+const countdownTimer = setInterval(() => {
+  if (!isSharing) return;
   if (typeof remainingSec === "number" && remainingSec > 0) {
     remainingSec -= 1;
     const min = Math.floor(remainingSec / 60);
@@ -48,7 +53,7 @@ setInterval(() => {
 
 // 2. Calcolo percorso OSRM (massimo 1 volta ogni 25 secondi)
 async function updateRouteIfNeeded() {
-  if (!myPos || !peerPos) return;
+  if (!isSharing || !myPos || !peerPos) return;
   const now = Date.now();
   if (now - lastOsrmCall < 25000) return;
   lastOsrmCall = now;
@@ -84,7 +89,7 @@ async function updateRouteIfNeeded() {
 
 // 3. Invio della mia posizione su Firebase (massimo 1 volta ogni 5 secondi)
 async function pushMyPos() {
-  if (!myPos || DB_URL.includes("TUO-PROGETTO")) return;
+  if (!isSharing || !myPos || DB_URL.includes("TUO-PROGETTO")) return;
   const now = Date.now();
   if (now - lastDbPush < 5000) return;
   lastDbPush = now;
@@ -100,6 +105,7 @@ async function pushMyPos() {
 
 // 4. Lettura posizione dell'altro telefono (ogni 5 secondi)
 async function pullPeerPos() {
+  if (!isSharing) return;
   if (DB_URL.includes("TUO-PROGETTO")) {
     metaEl.textContent = "Incolla il tuo URL Firebase in app.js";
     return;
@@ -131,12 +137,60 @@ async function pullPeerPos() {
   } catch {}
 }
 
-setInterval(pullPeerPos, 5000);
+const pollTimer = setInterval(pullPeerPos, 5000);
 
-// 5. GPS del telefono
+// 5. Cancellazione posizione su Firebase
+async function deleteMyPos() {
+  if (DB_URL.includes("TUO-PROGETTO")) return;
+  try {
+    await fetch(`${DB_URL}/rooms/${room}/users/${myId}.json`, {
+      method: "DELETE"
+    });
+  } catch {}
+}
+
+async function stopSharing() {
+  isSharing = false;
+  stopBtn.disabled = true;
+  stopBtn.textContent = "Condivisione fermata";
+
+  if (watchId !== null && "geolocation" in navigator) {
+    navigator.geolocation.clearWatch(watchId);
+    watchId = null;
+  }
+
+  clearInterval(pollTimer);
+  clearInterval(countdownTimer);
+
+  remainingSec = null;
+  myPos = null;
+  peerPos = null;
+  fittedOnce = false;
+
+  if (routeLine) {
+    map.removeLayer(routeLine);
+    routeLine = null;
+  }
+
+  await deleteMyPos();
+
+  etaEl.textContent = "ETA: --:--";
+  metaEl.textContent = `Condivisione fermata · Stanza ${room}`;
+}
+
+stopBtn.onclick = stopSharing;
+
+// Se chiudi o lasci la pagina, prova a ripulire il tuo nodo su Firebase
+window.addEventListener("pagehide", () => {
+  if (!isSharing || DB_URL.includes("TUO-PROGETTO")) return;
+  navigator.sendBeacon?.(`${DB_URL}/rooms/${room}/users/${myId}.json`);
+});
+
+// 6. GPS del telefono
 if ("geolocation" in navigator) {
-  navigator.geolocation.watchPosition(
+  watchId = navigator.geolocation.watchPosition(
     (pos) => {
+      if (!isSharing) return;
       myPos = { lat: pos.coords.latitude, lng: pos.coords.longitude };
       myMarker.setLatLng([myPos.lat, myPos.lng]);
       if (!peerPos) map.setView([myPos.lat, myPos.lng], 15);
